@@ -1,16 +1,32 @@
-
 """X-CPDP: Cross-Project Software Defect Prediction Dashboard."""
 
 from pathlib import Path
 import sys
-import hashlib
 import tempfile
+import hashlib
 
-import pandas as pd
-import altair as alt
 import streamlit as st
+import altair as alt
+import pandas as pd
 
 
+# ============================================================
+# PROJECT PATHS - MUST COME BEFORE PROJECT IMPORTS
+# ============================================================
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC_PATH = ROOT / "src"
+
+if str(SRC_PATH) not in sys.path:
+    sys.path.insert(0, str(SRC_PATH))
+
+
+# ============================================================
+# PROJECT MODULE IMPORTS
+# ============================================================
+
+from java_metric_extractor import extract_java_project
+from project_inference import run_project_inference
 # ============================================================
 # PAGE CONFIGURATION
 # ============================================================
@@ -20,20 +36,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-
-
-# ============================================================
-# PROJECT PATHS AND IMPORTS
-# ============================================================
-
-ROOT = Path(__file__).resolve().parents[1]
-SRC_PATH = ROOT / "src"
-
-if str(SRC_PATH) not in sys.path:
-    sys.path.insert(0, str(SRC_PATH))
-
-from project_inference import run_project_inference
-from java_metric_extractor import extract_java_project
 
 
 # ============================================================
@@ -276,13 +278,13 @@ if run is not None:
         for project_name, group in results.groupby("project"):
             reference = None
 
-            for method_name in group.method:
+            for method_name in group["method"].drop_duplicates():
                 subset = instances.loc[
-                    instances.project.eq(project_name)
-                    & instances.method.eq(method_name)
+                    instances["project"].eq(project_name)
+                    & instances["method"].eq(method_name)
                 ]
 
-                if subset.empty or subset.class_name.duplicated().any():
+                if subset.empty or subset["class_name"].duplicated().any():
                     raise ValueError(
                         f"Missing or duplicate predictions for "
                         f"{project_name}/{method_name}."
@@ -311,10 +313,11 @@ if run is not None:
 # MAIN DASHBOARD TABS
 # ============================================================
 
-tab_upload, tab_research = st.tabs(
+tab_upload, tab_research, tab_workflow = st.tabs(
     [
         "Analyze New Project",
         "Research Experiments",
+        "Project Workflow",
     ]
 )
 
@@ -363,7 +366,6 @@ with tab_upload:
                     "Extracting Java metrics and fitting prediction models..."
                 ):
 
-                    # Save the uploaded ZIP to a temporary file.
                     with tempfile.NamedTemporaryFile(
                         suffix=".zip",
                         delete=False,
@@ -371,7 +373,6 @@ with tab_upload:
                         temp_zip.write(zip_bytes)
                         temp_zip_path = Path(temp_zip.name)
 
-                    # Extract metrics using the temporary ZIP path.
                     metrics_df, extraction_info = extract_java_project(
                         temp_zip_path
                     )
@@ -387,12 +388,10 @@ with tab_upload:
                             "for the current three-model workflow."
                         )
 
-                    # Run all three prediction methods.
                     predictions, inference_summary, _ = (
                         run_project_inference(metrics_df)
                     )
 
-                    # Save results in Streamlit session state.
                     st.session_state["xcpdp_upload_hash"] = upload_hash
                     st.session_state["xcpdp_upload_metrics"] = metrics_df
                     st.session_state["xcpdp_upload_predictions"] = predictions
@@ -1052,3 +1051,382 @@ with tab_research:
                         "20 structural metrics | "
                         "Class-level Java benchmarks"
                     )
+
+
+# ============================================================
+# TAB 3 - COMPLETE PROJECT WORKFLOW
+# ============================================================
+
+with tab_workflow:
+
+    st.header("X-CPDP Project Workflow")
+
+    st.write(
+        "An overview of the complete system, from Java project "
+        "analysis to cross-project research experiments."
+    )
+
+    workflow_type = st.radio(
+        "Select workflow",
+        [
+            "User Workflow - New Java Project Analysis",
+            "Research Workflow - Cross-Project Experiments",
+        ],
+        horizontal=True,
+        key="workflow_type",
+    )
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # USER WORKFLOW
+    # --------------------------------------------------------
+
+    if workflow_type == "User Workflow - New Java Project Analysis":
+
+        st.subheader("User Workflow")
+        st.caption(
+            "End-to-end flow for analyzing an uploaded Java project."
+        )
+
+        user_flow = """
+        digraph UserWorkflow {
+            graph [
+                rankdir=TB,
+                bgcolor="transparent",
+                pad="0.25",
+                nodesep="0.35",
+                ranksep="0.48",
+                splines=ortho
+            ];
+
+            node [
+                shape=box,
+                style="rounded,filled",
+                fontname="Arial",
+                fontsize=11,
+                margin="0.20,0.13",
+                color="#64748b",
+                penwidth=1.3
+            ];
+
+            edge [
+                color="#64748b",
+                penwidth=1.5,
+                arrowsize=0.8
+            ];
+
+            start [
+                label="USER UPLOADS JAVA PROJECT ZIP",
+                fillcolor="#dbeafe",
+                color="#3b82f6"
+            ];
+
+            extract [
+                label="Extract ZIP and locate Java source files",
+                fillcolor="#ede9fe",
+                color="#8b5cf6"
+            ];
+
+            metrics [
+                label="JAVA METRIC EXTRACTION\\nClass-level software metrics",
+                fillcolor="#ede9fe",
+                color="#8b5cf6"
+            ];
+
+            features [
+                label="Prepare feature matrix\\nAlign 20 benchmark metrics",
+                fillcolor="#dcfce7",
+                color="#16a34a"
+            ];
+
+            source [
+                label="Load benchmark source data\\nANT + CAMEL + IVY + JEDIT",
+                fillcolor="#dbeafe",
+                color="#3b82f6"
+            ];
+
+            models [
+                label="RUN THREE PREDICTION METHODS",
+                fillcolor="#fef3c7",
+                color="#d97706"
+            ];
+
+            logistic [
+                label="Logistic Regression\\n(No adaptation)",
+                fillcolor="#ffedd5",
+                color="#ea580c"
+            ];
+
+            coral [
+                label="CORAL + Mean",
+                fillcolor="#ffedd5",
+                color="#ea580c"
+            ];
+
+            tca [
+                label="Linear TCA",
+                fillcolor="#ffedd5",
+                color="#ea580c"
+            ];
+
+            prediction [
+                label="Generate class-level model scores\\nand predicted model classes",
+                fillcolor="#fef3c7",
+                color="#d97706"
+            ];
+
+            ranking [
+                label="RANK JAVA CLASSES\\nHighest model risk score first",
+                fillcolor="#dcfce7",
+                color="#16a34a"
+            ];
+
+            shap [
+                label="SHAP EXPLAINABILITY\\nIdentify important metric contributions",
+                fillcolor="#fce7f3",
+                color="#db2777"
+            ];
+
+            output [
+                label="DASHBOARD OUTPUT\\nRisk ranking | Metric explanations\\nCSV downloads",
+                fillcolor="#dbeafe",
+                color="#3b82f6"
+            ];
+
+            start -> extract -> metrics -> features;
+            source -> models;
+            features -> models;
+
+            models -> logistic;
+            models -> coral;
+            models -> tca;
+
+            {rank=same; logistic; coral; tca;}
+
+            logistic -> prediction;
+            coral -> prediction;
+            tca -> prediction;
+
+            prediction -> ranking -> shap -> output;
+        }
+        """
+
+        st.graphviz_chart(user_flow, use_container_width=True)
+
+            # --------------------------------------------------------
+    # RESEARCH WORKFLOW
+    # --------------------------------------------------------
+
+    else:
+
+        st.subheader("Research Workflow")
+        st.caption(
+            "Leave-one-project-out cross-project defect prediction "
+            "using four Java benchmark datasets."
+        )
+
+        research_flow = """
+        digraph ResearchWorkflow {
+            graph [
+                rankdir=TB,
+                bgcolor="transparent",
+                pad="0.25",
+                nodesep="0.35",
+                ranksep="0.48",
+                splines=ortho
+            ];
+
+            node [
+                shape=box,
+                style="rounded,filled",
+                fontname="Arial",
+                fontsize=11,
+                margin="0.20,0.13",
+                color="#64748b",
+                penwidth=1.3
+            ];
+
+            edge [
+                color="#64748b",
+                penwidth=1.5,
+                arrowsize=0.8
+            ];
+
+            data [
+                label="JAVA BENCHMARK DATASETS",
+                fillcolor="#dbeafe",
+                color="#3b82f6"
+            ];
+
+            ant [
+                label="ANT 1.7",
+                fillcolor="#ede9fe",
+                color="#8b5cf6"
+            ];
+
+            camel [
+                label="CAMEL 1.6",
+                fillcolor="#ede9fe",
+                color="#8b5cf6"
+            ];
+
+            ivy [
+                label="IVY 2.0",
+                fillcolor="#ede9fe",
+                color="#8b5cf6"
+            ];
+
+            jedit [
+                label="JEDIT 4.2",
+                fillcolor="#ede9fe",
+                color="#8b5cf6"
+            ];
+
+            {rank=same; ant; camel; ivy; jedit;}
+
+            data -> ant;
+            data -> camel;
+            data -> ivy;
+            data -> jedit;
+
+            preprocess [
+                label="DATA PREPROCESSING\\n20 structural metrics\\nFeature and defect-label preparation",
+                fillcolor="#dcfce7",
+                color="#16a34a"
+            ];
+
+            lopo [
+                label="LEAVE-ONE-PROJECT-OUT EXPERIMENT\\nSelect one project as target",
+                fillcolor="#fef3c7",
+                color="#d97706"
+            ];
+
+            source [
+                label="SOURCE PROJECTS\\nOther three projects provide training data",
+                fillcolor="#dbeafe",
+                color="#3b82f6"
+            ];
+
+            target [
+                label="TARGET PROJECT\\nUnlabelled target metrics for prediction\\nLabels reserved for evaluation",
+                fillcolor="#dbeafe",
+                color="#3b82f6"
+            ];
+
+            methods [
+                label="TRAIN AND APPLY THREE METHODS",
+                fillcolor="#fef3c7",
+                color="#d97706"
+            ];
+
+            baseline [
+                label="BASELINE\\nLogistic Regression",
+                fillcolor="#ffedd5",
+                color="#ea580c"
+            ];
+
+            coral [
+                label="DOMAIN ADAPTATION\\nCORAL + Mean",
+                fillcolor="#ffedd5",
+                color="#ea580c"
+            ];
+
+            tca [
+                label="DOMAIN ADAPTATION\\nLinear TCA",
+                fillcolor="#ffedd5",
+                color="#ea580c"
+            ];
+
+            {rank=same; baseline; coral; tca;}
+
+            scores [
+                label="PREDICT DEFECT RISK SCORES\\nRank target-project Java classes",
+                fillcolor="#dcfce7",
+                color="#16a34a"
+            ];
+
+            evaluation [
+                label="EVALUATE AGAINST HELD-OUT LABELS\\nROC-AUC | Average Precision\\nTop-20% Recall",
+                fillcolor="#fce7f3",
+                color="#db2777"
+            ];
+
+            stability [
+                label="EXPLANATION STABILITY\\nTop-5 feature Jaccard comparison",
+                fillcolor="#fce7f3",
+                color="#db2777"
+            ];
+
+            shap [
+                label="SHAP EXPLAINABILITY\\nInterpret important metric contributions",
+                fillcolor="#ede9fe",
+                color="#8b5cf6"
+            ];
+
+            results [
+                label="RESEARCH RESULTS\\nMethod comparison | Rankings\\nCharts | Saved experiment reports",
+                fillcolor="#dbeafe",
+                color="#3b82f6"
+            ];
+
+            ant -> preprocess;
+            camel -> preprocess;
+            ivy -> preprocess;
+            jedit -> preprocess;
+
+            preprocess -> lopo -> source;
+            lopo -> target;
+
+            source -> methods;
+            target -> methods;
+
+            methods -> baseline;
+            methods -> coral;
+            methods -> tca;
+
+            baseline -> scores;
+            coral -> scores;
+            tca -> scores;
+
+            scores -> evaluation;
+            evaluation -> stability;
+            stability -> shap;
+            shap -> results;
+        }
+        """
+
+        st.graphviz_chart(research_flow, use_container_width=True)
+
+        st.info(
+            "The experiment is repeated with each of ANT, CAMEL, "
+            "IVY and JEDIT as the held-out target. The other three "
+            "projects act as source projects in each iteration."
+        )
+
+    st.divider()
+
+    st.subheader("Project Components")
+
+    component_col1, component_col2, component_col3 = st.columns(3)
+
+    component_col1.markdown(
+        "**Data Layer**\n\n"
+        "- Four Java benchmark projects\n"
+        "- 20 software metrics\n"
+        "- Defect labels"
+    )
+
+    component_col2.markdown(
+        "**Model Layer**\n\n"
+        "- Logistic Regression\n"
+        "- CORAL adaptation\n"
+        "- Linear TCA"
+    )
+
+    component_col3.markdown(
+        "**Explainability Layer**\n\n"
+        "- SHAP contributions\n"
+        "- Risk ranking\n"
+        "- Evaluation and comparison"
+    )
